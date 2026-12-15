@@ -50,6 +50,10 @@ install never touches the download, checksum or extraction code, and v0.1.0 ship
 `Expand-Zip` called with a wrong parameter name — a parse check cannot see that, and a
 simple function binds an unknown `-Name` to nothing. Hence every parameter-taking helper
 in the scripts is `[CmdletBinding()]`: a wrong name now throws at the call.
+- **A push to `main` is live at once, per CDN edge, for better or worse.** The one-liner
+  fetches `tools/install.ps1` from `raw.githubusercontent.com`, which each edge caches for
+  300 s; CI's parse check runs only after the push. Run the changed script before pushing,
+  and expect an edge to serve the previous copy for up to five minutes after.
 
 - `release.yml` runs on a `v*` tag: the tag must equal the `VERSION` file, the build is
   `scripts/build.sh`, then the DLL gate, `tools/package.py` (zip + `SHA256SUMS.txt`) and
