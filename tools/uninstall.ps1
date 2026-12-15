@@ -96,7 +96,9 @@ function Get-UserPath {
     finally { $key.Close() }
 }
 
-function Set-UserPath([string]$value, [string]$kind) {
+function Set-UserPath {
+    [CmdletBinding()]
+    param([string]$value, [string]$kind)
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     if (-not $key) { throw 'cannot open HKCU\Environment for writing' }
     try {
@@ -145,7 +147,9 @@ function Remove-StartMenuShortcut {
     }
 }
 
-function Remove-PathEntry([string]$dir) {
+function Remove-PathEntry {
+    [CmdletBinding()]
+    param([string]$dir)
     $trimmedDir = $dir.TrimEnd('\')
     $userPath = Get-UserPath
     $entries = @($userPath.Value -split ';')
@@ -159,7 +163,9 @@ function Remove-PathEntry([string]$dir) {
 
 # The folder itself only once nothing else is in it: a custom -InstallDir may
 # be shared, and a non-recursive Remove-Item on a full folder would prompt.
-function Remove-IfEmpty([string]$dir) {
+function Remove-IfEmpty {
+    [CmdletBinding()]
+    param([string]$dir)
     if (-not (Test-Path -LiteralPath $dir)) { return }
     if (@(Get-ChildItem -LiteralPath $dir -Force).Count -eq 0) {
         try { Remove-Item -LiteralPath $dir -Force } catch { Write-Warning "could not remove ${dir}: $_" }
@@ -169,7 +175,9 @@ function Remove-IfEmpty([string]$dir) {
     }
 }
 
-function Remove-InstallFiles([string]$dir) {
+function Remove-InstallFiles {
+    [CmdletBinding()]
+    param([string]$dir)
     Write-Step "Removing $dir"
     foreach ($name in @('upfront.exe', 'LICENSE', 'README.md', 'upfront.exe.new')) {
         $path = Join-Path $dir $name

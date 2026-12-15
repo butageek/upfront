@@ -45,6 +45,11 @@ windows to the front. Pure Go, `CGO_ENABLED=0`, one dependency (`golang.org/x/sy
 The portable exe is the install unit and `tools/install.ps1` (pwsh 7: `irm | iex`) is the
 upgrader and uninstaller, as in taskbud and pound. The one-liners only work once the repo
 is on GitHub with a release; until then test the scripts with `-BinaryPath <exe>`.
+After a release, run the real one-liners once (pwsh 7): a `-BinaryPath`
+install never touches the download, checksum or extraction code, and v0.1.0 shipped with
+`Expand-Zip` called with a wrong parameter name — a parse check cannot see that, and a
+simple function binds an unknown `-Name` to nothing. Hence every parameter-taking helper
+in the scripts is `[CmdletBinding()]`: a wrong name now throws at the call.
 
 - `release.yml` runs on a `v*` tag: the tag must equal the `VERSION` file, the build is
   `scripts/build.sh`, then the DLL gate, `tools/package.py` (zip + `SHA256SUMS.txt`) and

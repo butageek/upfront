@@ -85,7 +85,11 @@ $ProgressPreference = 'SilentlyContinue'
 # Long-form paths: profiles with dots in the name can get an 8.3 short-form
 # TEMP/LOCALAPPDATA, which trips Remove-Item in Windows PowerShell 5.1 - and
 # we do not want a short path baked into the shortcut or the Run entry.
-$TempRoot = (Resolve-Path -LiteralPath $env:TEMP).Path
+# Get-Item, not Resolve-Path: under PowerShell 7 Resolve-Path hands the short
+# form back unchanged, and Remove-Item on a short-path literal then fails -
+# silently, in the cleanup - so every install left its zip and extract
+# folder behind.
+$TempRoot = (Get-Item -LiteralPath $env:TEMP).FullName
 if ($InstallDir -eq '') {
     $InstallDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Upfront'
 }
@@ -97,13 +101,17 @@ function Write-Note([string]$msg) { Write-Host "    $msg" -ForegroundColor DarkG
 # GitHub wants a User-Agent on API calls. GITHUB_TOKEN (never logged) only
 # lifts the anonymous rate limit, e.g. in CI — and is only ever sent to
 # GitHub: a -DownloadUrl on another host must not see it.
-function Test-GithubHost([string]$Url) {
+function Test-GithubHost {
+    [CmdletBinding()]
+    param([string]$Url)
     $hostname = ''
     try { $hostname = ([Uri]$Url).Host } catch { return $false }
     return ($hostname -eq 'github.com' -or $hostname -eq 'api.github.com' -or $hostname.EndsWith('.github.com'))
 }
 
-function Get-GithubHeaders([string]$Url) {
+function Get-GithubHeaders {
+    [CmdletBinding()]
+    param([string]$Url)
     $headers = @{ 'User-Agent' = 'upfront-installer' }
     if ($env:GITHUB_TOKEN -and (Test-GithubHost $Url)) {
         $headers['Authorization'] = "token $env:GITHUB_TOKEN"
@@ -157,6 +165,7 @@ function Resolve-Release {
 }
 
 function Assert-Checksum {
+    [CmdletBinding()]
     param([string]$ZipPath, [string]$AssetName, [string]$SumsUrl)
     if ($SkipChecksum) {
         Write-Note 'SHA-256 verification skipped (-SkipChecksum)'
@@ -186,6 +195,7 @@ function Assert-Checksum {
 }
 
 function Save-Zip {
+    [CmdletBinding()]
     param([string]$Url)
     Write-Step "Downloading $Url"
     $path = Join-Path $TempRoot ('upfront-download-' + [guid]::NewGuid().ToString('N') + '.zip')
@@ -198,6 +208,7 @@ function Save-Zip {
 # folder for cleanup BEFORE calling, so a failure in here — the archive is
 # not a zip, the exe is missing — never leaks it.
 function Expand-Zip {
+    [CmdletBinding()]
     param([string]$ZipPath, [string]$Destination)
     try {
         Expand-Archive -LiteralPath $ZipPath -DestinationPath $Destination -Force
@@ -277,7 +288,9 @@ function Get-UserPath {
     finally { $key.Close() }
 }
 
-function Set-UserPath([string]$value, [string]$kind) {
+function Set-UserPath {
+    [CmdletBinding()]
+    param([string]$value, [string]$kind)
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     if (-not $key) { throw 'cannot open HKCU\Environment for writing' }
     try {
@@ -305,7 +318,9 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
     }
 }
 
-function Test-UserPathHas([string]$dir) {
+function Test-UserPathHas {
+    [CmdletBinding()]
+    param([string]$dir)
     $userPath = Get-UserPath
     foreach ($entry in ($userPath.Value -split ';')) {
         if ([string]::Equals($entry.TrimEnd('\'), $dir.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) {
@@ -315,7 +330,9 @@ function Test-UserPathHas([string]$dir) {
     return $false
 }
 
-function Add-InstallDirToUserPath([string]$dir) {
+function Add-InstallDirToUserPath {
+    [CmdletBinding()]
+    param([string]$dir)
     $userPath = Get-UserPath
     if (Test-UserPathHas $dir) { return }
     Write-Step "Adding $dir to the user PATH"
@@ -330,7 +347,9 @@ function Add-InstallDirToUserPath([string]$dir) {
 # security software refuses such writes (FortiEDR did for the exe itself);
 # that is a warning, not a failed install - Upfront runs, it just has to be
 # started by hand.
-function Set-Autostart([string]$ExePath) {
+function Set-Autostart {
+    [CmdletBinding()]
+    param([string]$ExePath)
     Write-Step 'Registering Upfront to start at logon (HKCU Run)'
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
     if (-not $key) { throw 'cannot open HKCU\Software\Microsoft\Windows\CurrentVersion\Run for writing' }
@@ -361,7 +380,7 @@ try {
         Assert-Checksum -ZipPath $zip -AssetName $release.Name -SumsUrl $release.SumsUrl
         $extractDir = Join-Path $TempRoot ('upfront-install-' + [guid]::NewGuid().ToString('N'))
         $tempDirs += $extractDir
-        $exe = Expand-Zip -ZipPath $zip -DestinationPath $extractDir
+        $exe = Expand-Zip -ZipPath $zip -Destination $extractDir
         $versionText = $release.Version
         if (-not $versionText) { $versionText = $release.Name -replace '^upfront-(.+)-win64\.zip$', '$1' }
     }
