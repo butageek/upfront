@@ -53,6 +53,10 @@ is on GitHub with a release; until then test the scripts with `-BinaryPath <exe>
   `tools/install.ps1`** — it refuses a zip whose SHA-256 is not in the sums file.
 - The CI job and the release run `go test ./internal/...`, never `./...`: the tray tests
   need a desktop. Run the test binary on a Windows machine before cutting a release.
+- **`.gitattributes` pins LF (`* text=auto eol=lf`).** The release job checks out on
+  Windows, where Git's default CRLF made `gofmt -l` flag every file and would have
+  broken `scripts/build.sh` (`bash\r`). A Linux-only CI never sees it; keep the file
+  first when a Windows check-out misbehaves.
 
 ## Layout
 
