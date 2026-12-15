@@ -1,0 +1,79 @@
+# Continuous integration. Runs on pull requests, manual dispatch, and every
+# push to main. Releases are cut by release.yml (tag `v*`).
+#
+#   Ubuntu: gofmt, vet for Linux and for Windows (the Windows-only files), the
+#           unit tests of the pure-Go packages (policy, icon), the release-gate
+#           tests, a parse of the two PowerShell scripts (nothing else compiles
+#           them, and users `irm | iex` them), and a cross-build through
+#           scripts/build.sh — the script the release uses — with the release
+#           gate on the result: a compile check at most, as a Windows exe
+#           proves nothing on Linux, but a broken gate fails here first.
+#
+# The tray tests (tray_windows_test.go) need a desktop and run neither here
+# nor in release.yml: build the test binary (GOOS=windows go test -c) and run
+# it on a Windows machine (AGENTS.md) before cutting a release.
+
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Format check
+        run: test -z "$(gofmt -l .)" || { echo 'gofmt -l:'; gofmt -l .; exit 1; }
+
+      - name: Vet (Linux, and Windows for the platform files)
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: "Unit tests (policy, icon)"
+        run: go test ./...
+
+      - name: Release gate tests (tools/*.py)
+        run: python3 -m unittest discover -s tools/tests
+
+      # The installer and uninstaller are `irm | iex`'d by users; nothing else
+      # compiles them, so parse them here.
+      - name: Parse the PowerShell scripts (tools/install.ps1, tools/uninstall.ps1)
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($script in 'tools/install.ps1', 'tools/uninstall.ps1') {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $failed = $true
+              $errors | ForEach-Object { Write-Host ("{0}:{1}: {2}" -f $script, $_.Extent.StartLineNumber, $_.Message) }
+            }
+            else {
+              Write-Host "$script parses ($($tokens.Count) tokens)"
+            }
+          }
+          if ($failed) { exit 1 }
+
+      - name: Cross-build upfront.exe and run the release gate
+        run: |
+          GOOS=windows GOARCH=amd64 scripts/build.sh
+          python3 tools/check_dll_imports.py release-out/upfront.exe

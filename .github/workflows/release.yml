@@ -1,0 +1,162 @@
+# Release: pushing a version tag (v0.1.0) builds Upfront on windows-latest and
+# publishes a GitHub Release with three files:
+#
+#   upfront-<version>-win64.zip   the portable exe (+ README) — the install
+#                                  unit, what tools/install.ps1 fetches
+#   SHA256SUMS.txt                  checksum of the zip — the installer refuses
+#                                  a zip that does not match it
+#   release notes                   the message of the annotated tag object
+#
+# Follows taskbud's release.yml (same author). Lessons kept on purpose:
+#
+# * Pure Go, CGO_ENABLED=0, built by scripts/build.sh — the same command a
+#   local checkout runs, never a second form of `go build` — so the exe needs
+#   no redistributable and no DLL beside it. tools/check_dll_imports.py is the
+#   gate that proves it. A WSL cross-build is a compile check, nothing more;
+#   the release is built here.
+#
+# * Packaging goes through Python's zipfile (tools/package.py): the `tar` that
+#   `shell: bash` finds on a Windows runner is GNU tar, whose `-a` does not
+#   make a zip. The archive is read back (testzip) before the release exists.
+#
+# * The asset name pattern `upfront-<version>-win64.zip` is a contract with
+#   tools/install.ps1 and README.md — rename it there too if it ever changes
+#   here.
+#
+# * Version truth: the tag must equal the VERSION file, the one source. The
+#   exe carries no version resource; the installer reports the tag's.
+#
+# * `go test ./internal/...`, not `./...`: the tray tests (tray_windows_test.go)
+#   need a desktop, which a runner does not have. They run on a Windows
+#   machine before a release (AGENTS.md).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # creating the release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # Full history. The tag object itself is re-fetched by the notes step
+          # below: checkout ends with refs/tags/<tag> pointing at the commit.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify the tag matches the version (VERSION, the one source)
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          FILE_VER="$(tr -d '[:space:]' < VERSION)"
+          if ! [[ "$TAG_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Not a release tag (expected vX.Y.Z): $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          if [ "$TAG_VER" != "$FILE_VER" ]; then
+            echo "Version mismatch: tag=$TAG_VER VERSION=$FILE_VER" >&2
+            echo "Bump the VERSION file, commit, then tag that commit." >&2
+            exit 1
+          fi
+          echo "Releasing $FILE_VER"
+
+      - name: Fetch the annotated tag object (the release notes)
+        shell: bash
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          # checkout's first fetch (fetch-depth: 0) does bring the annotated tag
+          # in, then re-fetches it as +<commit>:refs/tags/<tag>: GITHUB_SHA is
+          # the commit while `git rev-parse refs/tags/<tag>` is the tag object,
+          # so its "did the ref move?" test always fails. Fetch the tag object
+          # back by name.
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          TYPE="$(git cat-file -t "$TAG")"
+          if [ "$TYPE" != "tag" ]; then
+            echo "refs/tags/$TAG is a $TYPE, not a tag object: releases must be annotated tags." >&2
+            echo "Re-tag: git tag -a -f $TAG -m \"<notes>\" <commit> && git push -f origin $TAG" >&2
+            exit 1
+          fi
+          mkdir -p release-out
+          git tag -l --format='%(contents)' "$TAG" > release-out/notes.md
+          BYTES="$(wc -c < release-out/notes.md | tr -d '[:space:]')"
+          if [ "$BYTES" -lt 80 ]; then
+            echo "The $TAG tag's message is $BYTES bytes — too short to be release notes." >&2
+            exit 1
+          fi
+          if [ "$(cat release-out/notes.md)" = "$(git log -1 --format=%B "$TAG")" ] || \
+             [ "$(cat release-out/notes.md)" = "$(git log -1 --format=%s "$TAG")" ]; then
+            echo "The $TAG tag's message is the commit's message — the tag object was not resolved." >&2
+            exit 1
+          fi
+          echo "Release notes: $BYTES bytes from the $TAG tag object"
+
+      - name: Test everything before building
+        shell: bash
+        run: |
+          test -z "$(gofmt -l .)" || { echo 'gofmt -l:'; gofmt -l .; exit 1; }
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          go test ./internal/...
+          python -m unittest discover -s tools/tests
+
+      # The installer and uninstaller are `irm | iex`'d by users; nothing else
+      # compiles them, so parse them before they are the only way to install.
+      - name: Parse the PowerShell scripts (tools/install.ps1, tools/uninstall.ps1)
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($script in 'tools/install.ps1', 'tools/uninstall.ps1') {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $failed = $true
+              $errors | ForEach-Object { Write-Host ("{0}:{1}: {2}" -f $script, $_.Extent.StartLineNumber, $_.Message) }
+            }
+          }
+          if ($failed) { exit 1 }
+          Write-Host 'install.ps1 and uninstall.ps1 parse'
+
+      - name: Build Upfront (scripts/build.sh — the one build command)
+        shell: bash
+        run: scripts/build.sh
+
+      - name: Refuse an exe that needs a DLL we do not ship
+        shell: bash
+        run: python tools/check_dll_imports.py release-out/upfront.exe
+
+      - name: Package (zip + SHA256SUMS.txt; notes.md came from the tag step)
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          python tools/package.py release-out/upfront.exe "$VER" release-out
+          (cd release-out && sha256sum "upfront-${VER}-win64.zip" > SHA256SUMS.txt)
+          ls -l release-out
+          cat release-out/SHA256SUMS.txt
+
+      - name: Publish the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Idempotent: re-pushing a tag replaces the assets and the notes of the
+        # existing release instead of failing.
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists: refreshing its assets, notes and latest mark"
+            gh release upload "$TAG" release-out/upfront-*-win64.zip release-out/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file release-out/notes.md --latest
+          else
+            gh release create "$TAG" release-out/upfront-*-win64.zip release-out/SHA256SUMS.txt \
+              --title "$TAG" --notes-file release-out/notes.md --latest
+          fi
