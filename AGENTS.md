@@ -34,7 +34,9 @@ windows to the front. Pure Go, `CGO_ENABLED=0`, one dependency (`golang.org/x/sy
 | `gofmt -l .` | formatting (must print nothing) |
 | `go vet ./...` · `GOOS=windows GOARCH=amd64 go vet ./...` | lint on Linux (`internal/policy` only) and on Windows, which compiles the `_windows.go` files |
 | `go test ./...` | the rules in `internal/policy` and the icon drawing in `internal/icon` — pure Go, runs on Linux |
-| `scripts/build.sh` | the exe, the one build command (add `GOOS=windows GOARCH=amd64` to cross-compile); CI and release.yml run the same |
+| `scripts/build.sh` | the Windows resources (`tools/winres`) and then the exe — the one build command (add `GOOS=windows GOARCH=amd64` to cross-compile); CI and release.yml run the same |
+| `python3 tools/check_winres.py release-out/upfront.exe "$(cat VERSION)"` | the exe's icon group (id 1, six images) and its version info; fails on a bare `go build` |
+| `go run ./tools/winres svg -check docs/logo.svg` | `docs/logo.svg` is still what `internal/icon` draws |
 | `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o upfront.test.exe .` then run it on Windows | the tray (`tray_windows_test.go`): it needs a desktop and flashes an icon for a moment |
 | `python3 -m unittest discover -s tools/tests` | the release gate (`tools/check_dll_imports.py`) on synthetic PEs |
 | `python3 tools/check_dll_imports.py release-out/upfront.exe` | the exe imports only Windows system DLLs |
@@ -43,8 +45,8 @@ windows to the front. Pure Go, `CGO_ENABLED=0`, one dependency (`golang.org/x/sy
 ## Installs and releases
 
 The portable exe is the install unit and `tools/install.ps1` (pwsh 7: `irm | iex`) is the
-upgrader and uninstaller, as in taskbud and pound. The one-liners only work once the repo
-is on GitHub with a release; until then test the scripts with `-BinaryPath <exe>`.
+upgrader and uninstaller, as in taskbud and pound. The one-liners read `main`, so the
+installer is live the moment a fix is pushed there.
 After a release, run the real one-liners once (pwsh 7): a `-BinaryPath`
 install never touches the download, checksum or extraction code, and v0.1.0 shipped with
 `Expand-Zip` called with a wrong parameter name — a parse check cannot see that, and a
@@ -78,7 +80,10 @@ probe_windows.go      --probe
 autostart_windows.go  --install / --uninstall (HKCU Run)
 tray_windows_test.go  the tray and HICON tests, Windows only
 internal/policy/      Config (JSON) and Decide — pure Go, the testable half
-internal/icon/        the tray icons as pixels — pure Go
+internal/icon/        the glyph ("Raise": a window with an up arrow, bars while paused) as pixels and SVG — pure Go
+tools/winres/         draws that glyph into the exe's resources: icon group + version → rsrc_windows_<arch>.syso
+tools/check_winres.py the gate: the exe carries icon group 1 and the VERSION file's version
+docs/logo.svg         generated from internal/icon; README and the repo card show it
 scripts/build.sh      the one build command → release-out/upfront.exe
 VERSION               the version, the one source; a release tag must equal it
 tools/install.ps1     per-user installer, upgrader (pwsh 7 one-liner in the README)
@@ -90,6 +95,11 @@ tools/check_dll_imports.py + tools/tests/  the release gate: no DLL but Windows'
 
 ## Rules that are load-bearing — do not undo
 
+- **The `.syso` is generated, and gitignored — never hand-edited, never skipped.**
+  `scripts/build.sh` runs `tools/winres` before `go build`; without it the exe carries Go's
+  default icon and no version, which `tools/check_winres.py` catches. The icon comes from
+  `internal/icon`, the same code as the tray, so they cannot drift; `docs/logo.svg` is the
+  same geometry and `winres svg -check` proves it.
 - **`-H windowsgui` is not optional.** A console build shows a console at logon. The
   consequence: one-shot output (`--probe`, `--install`) only shows in a terminal when it
   is redirected.

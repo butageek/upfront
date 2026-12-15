@@ -1,3 +1,4 @@
 *.exe
+*.syso
 release-out/
 __pycache__/

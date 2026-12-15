@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,45 +17,59 @@ func pixel(px []byte, size int, u, v float64) (b, g, r, a byte) {
 }
 
 func TestRender(t *testing.T) {
-	for _, size := range []int{16, 24, 32, 48} {
+	for _, size := range []int{16, 24, 32, 48, 256} {
 		for _, paused := range []bool{false, true} {
 			px := Render(size, paused)
 			if len(px) != size*size*4 {
 				t.Fatalf("size %d: got %d bytes", size, len(px))
 			}
 			if _, _, _, a := pixel(px, size, 0.02, 0.02); a != 0 {
-				t.Errorf("size %d paused=%v: corner is not transparent", size, paused)
+				t.Errorf("size %d paused=%v: the corner is not transparent", size, paused)
 			}
-			if _, _, _, a := pixel(px, size, 0.5, 0.9); a != 255 {
-				t.Errorf("size %d paused=%v: bottom center is not opaque", size, paused)
+			if _, _, _, a := pixel(px, size, 0.5, 0.06); a != 0 {
+				t.Errorf("size %d paused=%v: above the window is not transparent", size, paused)
+			}
+			if _, _, _, a := pixel(px, size, 0.5, 0.86); a != 255 {
+				t.Errorf("size %d paused=%v: the bottom of the window is not opaque", size, paused)
 			}
 		}
 	}
 
 	enabled, paused := Render(32, false), Render(32, true)
-	b, g, r, a := pixel(enabled, 32, 0.5, 0.6) // the arrow's shaft
-	if !(r == 255 && g == 255 && b == 255 && a == 255) {
-		t.Errorf("shaft pixel = (%d,%d,%d,%d), want opaque white", r, g, b, a)
+	check := func(name string, px []byte, u, v float64, want [3]byte) {
+		t.Helper()
+		b, g, r, a := pixel(px, 32, u, v)
+		if got := [3]byte{r, g, b}; got != want || a != 255 {
+			t.Errorf("%s pixel = (%02x,%02x,%02x,%02x), want %#x opaque", name, r, g, b, a, want)
+		}
 	}
-	b, g, r, _ = pixel(enabled, 32, 0.5, 0.06) // above the arrow's apex
-	if !(r == 0x25 && g == 0x63 && b == 0xEB) {
-		t.Errorf("background pixel = (%02x,%02x,%02x), want the enabled blue", r, g, b)
-	}
-	b, g, r, _ = pixel(paused, 32, 0.36, 0.5) // inside the pause sign's left bar
-	if !(r == 255 && g == 255 && b == 255) {
-		t.Errorf("pause bar pixel = (%d,%d,%d), want white", r, g, b)
-	}
-	b, g, r, _ = pixel(paused, 32, 0.5, 0.06)
-	if !(r == 0x64 && g == 0x74 && b == 0x8B) {
-		t.Errorf("paused background pixel = (%02x,%02x,%02x), want the paused slate", r, g, b)
-	}
+	blue, slate, white := [3]byte{0x25, 0x63, 0xEB}, [3]byte{0x64, 0x74, 0x8B}, [3]byte{255, 255, 255}
+	check("enabled window", enabled, 0.2, 0.25, blue)
+	check("enabled arrow shaft", enabled, 0.5, 0.6, white)
+	check("paused window", paused, 0.2, 0.25, slate)
+	check("paused bar", paused, 0.36, 0.5, white)
+	check("paused between the bars", paused, 0.5, 0.5, slate)
 	if bytes.Equal(enabled, paused) {
 		t.Error("the enabled and paused icons are identical")
 	}
 }
 
+func TestSVG(t *testing.T) {
+	svg := SVG()
+	for _, want := range []string{
+		`viewBox="0 0 256 256"`,
+		`<rect x="20.48" y="40.96" width="215.04" height="194.56" rx="51.20" fill="#2563EB"/>`,
+		`<path d="M128.00 71.68 L192.00 138.24 H153.60 V209.92 H102.40 V138.24 H64.00 Z" fill="#fff"/>`,
+		"</svg>",
+	} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("SVG lacks %s:\n%s", want, svg)
+		}
+	}
+}
+
 // TestRenderPNG is for looking at the icons: with ICON_PNG_DIR set it writes
-// each size and state there, 8× enlarged with nearest-neighbor, over white
+// each size and state there, 8x enlarged with nearest-neighbor, over white
 // and over dark, which are the taskbars it sits on.
 func TestRenderPNG(t *testing.T) {
 	dir := os.Getenv("ICON_PNG_DIR")

@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="Upfront" width="96" align="right">
+
 # Upfront
 
 A Windows background helper that brings newly shown application windows to the front.
@@ -50,12 +52,12 @@ start with `upfront.exe --install`.
 
 ## Tray icon
 
-While it runs, Upfront has a notification-area icon: a blue tile with an up arrow.
+While it runs, Upfront has a notification-area icon: a blue window with a white up arrow.
 Windows 11 puts new icons in the hidden-icons overflow (`^` chevron) — drag it onto the
 taskbar, or turn it on under *Settings → Personalization → Taskbar → Other system tray icons*.
 
-- **Left click** toggles pause. While paused the tile turns gray with a pause sign and
-  new windows are left alone.
+- **Left click** toggles pause. While paused the window turns gray and the arrow becomes
+  two bars, and new windows are left alone.
 - **Right click** opens the menu: *Pause*/*Enable*, and *Exit*.
 
 `upfront.exe --quit` asks a running Upfront to exit (what the installer uses);
@@ -118,6 +120,13 @@ Prerequisites: Go (the version is in `go.mod`); the build is pure Go, no C toolc
 scripts/build.sh                                   # release-out/upfront.exe, the release build
 GOOS=windows GOARCH=amd64 scripts/build.sh         # cross-compiled from WSL or macOS
 ```
+
+The script runs `tools/winres` first: it draws the icon with `internal/icon` and writes
+`rsrc_windows_<arch>.syso`, which `go build` links in — the icon group Explorer and the
+Start-menu shortcut show, and the version information from `VERSION`. A bare `go build`
+produces an exe with Go's default icon and no version; `tools/check_winres.py` is the gate
+that refuses it. `docs/logo.svg` is the same glyph as SVG (`go run ./tools/winres svg
+docs/logo.svg`, checked by `-check`).
 
 A Windows exe proves nothing until it runs on Windows; the tray tests need a desktop:
 

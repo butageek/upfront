@@ -15,6 +15,11 @@
 #   gate that proves it. A WSL cross-build is a compile check, nothing more;
 #   the release is built here.
 #
+# * scripts/build.sh also runs tools/winres: the icon group (drawn by
+#   internal/icon) and the version from VERSION go in as a .syso, so Explorer
+#   and the Start-menu shortcut show the app's icon and its version.
+#   tools/check_winres.py refuses an exe without them or with another version.
+#
 # * Packaging goes through Python's zipfile (tools/package.py): the `tar` that
 #   `shell: bash` finds on a Windows runner is GNU tar, whose `-a` does not
 #   make a zip. The archive is read back (testzip) before the release exists.
@@ -23,8 +28,9 @@
 #   tools/install.ps1 and README.md — rename it there too if it ever changes
 #   here.
 #
-# * Version truth: the tag must equal the VERSION file, the one source. The
-#   exe carries no version resource; the installer reports the tag's.
+# * Version truth: the tag must equal the VERSION file, the one source — the
+#   exe's version resource (tools/winres) carries it, and check_winres.py
+#   compares it with the tag.
 #
 # * `go test ./internal/...`, not `./...`: the tray tests (tray_windows_test.go)
 #   need a desktop, which a runner does not have. They run on a Windows
@@ -134,6 +140,10 @@ jobs:
       - name: Refuse an exe that needs a DLL we do not ship
         shell: bash
         run: python tools/check_dll_imports.py release-out/upfront.exe
+
+      - name: Refuse an exe without the icon and the tag's version
+        shell: bash
+        run: python tools/check_winres.py release-out/upfront.exe "${GITHUB_REF_NAME#v}"
 
       - name: Package (zip + SHA256SUMS.txt; notes.md came from the tag step)
         shell: bash

@@ -164,7 +164,7 @@ func TestMakeIcon(t *testing.T) {
 			}
 		}
 		eq("transparent corner", at(0, 0), [3]byte{255, 0, 255})
-		eq("background", at(16, 1), tc.bg)
+		eq("window", at(6, 8), tc.bg)
 		if tc.paused {
 			eq("pause bar", at(11, 16), [3]byte{255, 255, 255})
 		} else {

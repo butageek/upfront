@@ -6,8 +6,9 @@
 #           tests, a parse of the two PowerShell scripts (nothing else compiles
 #           them, and users `irm | iex` them), and a cross-build through
 #           scripts/build.sh — the script the release uses — with the release
-#           gate on the result: a compile check at most, as a Windows exe
-#           proves nothing on Linux, but a broken gate fails here first.
+#           gates on the result (DLL imports, icon group, version): a compile
+#           check at most, as a Windows exe proves nothing on Linux, but a
+#           broken gate fails here first.
 #
 # The tray tests (tray_windows_test.go) need a desktop and run neither here
 # nor in release.yml: build the test binary (GOOS=windows go test -c) and run
@@ -73,7 +74,11 @@ jobs:
           }
           if ($failed) { exit 1 }
 
-      - name: Cross-build upfront.exe and run the release gate
+      - name: docs/logo.svg is the glyph internal/icon draws
+        run: go run ./tools/winres svg -check docs/logo.svg
+
+      - name: Cross-build upfront.exe and run the release gates
         run: |
           GOOS=windows GOARCH=amd64 scripts/build.sh
           python3 tools/check_dll_imports.py release-out/upfront.exe
+          python3 tools/check_winres.py release-out/upfront.exe "$(cat VERSION)"
